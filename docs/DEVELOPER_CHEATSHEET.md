@@ -1,7 +1,7 @@
 # Developer Cheatsheet — juniper-data-client
 
-**Version**: 1.0.3
-**Date**: 2026-10-08
+**Version**: 1.0.4
+**Date**: 2026-11-30
 **Project**: juniper-data-client
 
 ---
@@ -183,4 +183,4 @@ except JuniperDataTimeoutError:
 - [juniper-data-client QUICK_START.md](QUICK_START.md) -- Getting started guide
 - [juniper-data-client AGENTS.md](../AGENTS.md) -- Agent development guide
 - [Ecosystem Cheatsheet](https://github.com/pcalnon/juniper-ml/blob/main/docs/DEVELOPER_CHEATSHEET_JUNIPER-ML.md) -- Cross-project procedures
-- [Data Contract](../CLAUDE.md#data-contract) -- NPZ artifact format specification
+- [Data Contract](REFERENCE.md#data-contract) -- NPZ artifact format specification

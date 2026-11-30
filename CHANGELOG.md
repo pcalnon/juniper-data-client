@@ -93,6 +93,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`docs/DEVELOPER_CHEATSHEET.md`'s "Data Contract" cross-reference reaches a heading again** (the Overtoad's ruling 51
+  of 2026-11-30, "Links, then the checker (Recommended)", in juniper-ml's Cursor flood-4 arc, whose record is
+  `notes/JUNIPER_2026-11-06_JUNIPER-ECOSYSTEM_CURSOR-FLOOD-4-DISPOSITION.md` §8). It linked `../CLAUDE.md#data-contract`;
+  `CLAUDE.md` is this repository's `AGENTS.md`, which has no such heading, and `juniper-check-doc-links` passed it,
+  because it checks a link into another file for the file's existence only. It now links `REFERENCE.md#data-contract`,
+  the NPZ contract section of `docs/REFERENCE.md`. A census of the Juniper repositories' cross-file anchors found it on
+  2026-11-29. Docs only; `docs/DEVELOPER_CHEATSHEET.md` 1.0.4.
+
 - **The nightly `scheduled-tests.yml` lane runs again under pytest 9.2.0: it selects `-m integration`.** The workflow
   came from juniper-ml's `notes/templates/ci/scheduled-tests.yml` and kept the template's default selector,
   `-m "slow or integration"`, although the template's TODO 2 says a repo without `slow` markers should use just
