@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `docs/REFERENCE.md` describes the legs.
 
 ### Changed
+- **The run_tests engine pin admits juniper-ci-tools 0.11.x: `juniper-ci-tools>=0.10.0,<0.12.0`** (was `<0.11.0`), in
+  the `[test]` extra, `util/run_tests.py`'s `ENGINE_REQUIREMENT`, `ci.yml`'s two later installs and
+  `docs/REFERENCE.md`. Pin policy B, which the Overtoad ruled on 2026-11-30 (§ 9.4 of juniper-ml's
+  `notes/JUNIPER_2026-11-29_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-0-11-0-DESIGN.md`): a repo already on the shared engine
+  widens its ceiling before engine 0.11.0's Release, so one environment can hold the 0.11.x engine that juniper-canopy
+  and juniper-deploy will adopt without this repo's runner suite failing its installed-engine range check. The floor
+  stays at 0.10.0; it rises only in the pull request whose spec first uses a 0.11.0 field.
 - **`util/run_tests.py` is a thin spec over `juniper_ci_tools.run_tests`, the shared engine in juniper-ci-tools 0.10.**
   Step 4 of juniper-ml's `notes/JUNIPER_2026-11-26_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-EXTRACTION-PROPOSAL.md` (option A,
   which the Overtoad ruled on 2026-11-26). The 2,533-line copy becomes a 140-line `RepoSpec`: every workflow job that
