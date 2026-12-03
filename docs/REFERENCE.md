@@ -2,9 +2,9 @@
 
 ## juniper-data-client Technical Reference
 
-**Version:** 0.5.4
+**Version:** 0.5.6
 **Status:** Active
-**Last Updated:** November 16, 2026
+**Last Updated:** November 28, 2026
 **Project:** Juniper - Dataset Service Client Library
 
 ---
@@ -37,6 +37,7 @@
 - [HTTP Behavior](#http-behavior)
 - [Environment Variables](#environment-variables)
 - [Coverage Gate Reference](#coverage-gate-reference)
+- [Running Tests Locally](#running-tests-locally)
 - [Test Markers and Commands](#test-markers-and-commands)
 
 ---
@@ -669,7 +670,7 @@ Relocated verbatim from `AGENTS.md` (P3 of the shared-session-memory plan) so it
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
 | `ci.yml` | Push/PR to main | Pre-commit, tests (Python 3.12/3.13/3.14 matrix, plus informational Python 3.15 unit and integration legs that no ruleset requires and whose failure blocks nothing), coverage (80% min), doc link validation, security scanning (Gitleaks, Bandit, pip-audit), build verification, quality gate. The Gitleaks steps are in [Secret scan (Gitleaks)](#secret-scan-gitleaks) |
-| `publish.yml` | GitHub Release (`v*` tags); `workflow_dispatch` from a release tag, republish only | Builds once; TestPyPI, then PyPI, upload that one artifact, each checked by sha256 against TestPyPI's JSON; install verification from TestPyPI; trusted publishing (OIDC); build attestations. See [Publishing and Recovery](#publishing-and-recovery) |
+| `publish.yml` | GitHub Release (`v*` tags); `workflow_dispatch` from a release tag, republish only | Builds once; TestPyPI, then PyPI, upload that one artifact, each checked by sha256 against TestPyPI's JSON; install verification from TestPyPI, in a job of its own that cannot mint a credential; trusted publishing (OIDC); build attestations. The dispatch republishes TestPyPI's files once the release run passed its TestPyPI jobs. See [Publishing and Recovery](#publishing-and-recovery) |
 | `security-scan.yml` | Weekly schedule | Bandit code scanning + pip-audit dependency vulnerability check. It does not run Gitleaks |
 | `sequence-safety.yml` | PR to `main` / `develop` | **Required** check `Sequence Safety` on the default branch (ruleset `data-client-rules`). Symbol-loss screen (`juniper_data_client/**/*.py`, `tests/**/*.py`) plus docs deletion-magnitude, from `juniper-ci-tools>=0.9.0,<0.10.0`. Absent from the Quality Gate `needs:`. See [Sequence Safety](#sequence-safety-required-check) |
 | `main-verify.yml` | Push to `main`, and `workflow_dispatch` | Post-merge run of the same two screens over the catch-up base .. tip. A finding fails `Assert screens clean` and files one issue titled `main-verify: post-merge verification failing` per red streak. Per-SHA group, `cancel-in-progress: false`. See [Post-merge main verification](#post-merge-main-verification) |
@@ -681,19 +682,30 @@ Relocated verbatim from `AGENTS.md` (P3 of the shared-session-memory plan) so it
 `publish.yml` builds once and hands both publish jobs one artifact:
 
 1. `Build and Validate` builds the sdist and wheel (`python -m build`, `twine check`), records their sha256 in `SHA256SUMS` and uploads both as one artifact, `juniper-data-client-dist`, kept 90 days; a re-run attempt reuses that artifact instead of building again. It runs for a published `v*` Release only
-2. `Publish to TestPyPI` checks the files against `SHA256SUMS`, uploads them (`attestations`, `verbose`; never `skip-existing`), requires TestPyPI's JSON to list exactly those sha256, then verifies the install (`--no-deps`, TestPyPI index only, the version read from `pyproject.toml`)
-3. `Publish to PyPI`, behind the `pypi` approval, checks the same files against `SHA256SUMS` and TestPyPI's JSON again, uploads them (`attestations`; trusted publishing / OIDC), then checks PyPI's JSON. Only the jobs that upload hold `id-token: write`
+2. `Publish to TestPyPI` checks the files against `SHA256SUMS`, uploads them (`attestations`, `verbose`; never `skip-existing`) and requires TestPyPI's JSON to list exactly those sha256. It holds `id-token: write` alone: it checks nothing out and runs no install check
+3. `Verify the TestPyPI install`, a job of its own after it (ruling 2 of 2026-11-16), verifies the install (`--no-deps`, TestPyPI index only, the version read from a sparse checkout of `pyproject.toml`) from `$RUNNER_TEMP`, outside any checkout, and requires the wheel to hold the `juniper_data_client` package (`importlib.util.find_spec`, which does not run it). It installs the package TestPyPI serves, so it holds `contents: read` alone, with no environment and no `id-token`. It makes 5 tries, 10 s apart, after a 30 s wait, and then fails with an error that names index lag
+4. `Publish to PyPI`, behind the `pypi` approval, needs both TestPyPI jobs. It checks the same files against `SHA256SUMS` and TestPyPI's JSON again, uploads them (`attestations`; trusted publishing / OIDC), then checks PyPI's JSON. Only the jobs that upload hold `id-token: write`
 
-The steps marked `One-artifact publish template`, and the `republish` job, are verbatim copies of juniper-cascor's `publish.yml` (juniper-cascor#763, #767); `tests/test_publish_one_artifact.py` pins them to its sha256, so change them there first. The contract: juniper-cascor's [`docs/ci_cd/MANUAL.md` § One Artifact, Checked Against TestPyPI](https://github.com/pcalnon/juniper-cascor/blob/main/docs/ci_cd/MANUAL.md#one-artifact-checked-against-testpypi).
+The steps marked `One-artifact publish template`, and the `republish` job, are verbatim copies of juniper-cascor's `publish.yml` (juniper-cascor#763, #767, #777). They read only the workflow `env` values `PUBLISH_PACKAGE`, `PUBLISH_DIST_DIR` and `PUBLISH_TAG_PREFIX`, the prefix of this package's release tags, `v`; the build job's guard repeats it, since a job-level `if:` cannot read `env`. `tests/test_publish_one_artifact.py` pins them to juniper-cascor's text, each `uses:` line compared by its action's name, so a Dependabot bump of an action needs no re-port; change them there first. The contract: juniper-cascor's [`docs/ci_cd/MANUAL.md` § One Artifact, Checked Against TestPyPI](https://github.com/pcalnon/juniper-cascor/blob/main/docs/ci_cd/MANUAL.md#one-artifact-checked-against-testpypi).
 
 **A release that did not reach PyPI**: the Overtoad's recovery ladder (ruling of 2026-11-15), in this order ([§ Recovering a Release That Did Not Reach PyPI](https://github.com/pcalnon/juniper-cascor/blob/main/docs/ci_cd/MANUAL.md#recovering-a-release-that-did-not-reach-pypi)):
 
-1. **Republish TestPyPI's files**: `gh workflow run publish.yml --repo pcalnon/juniper-data-client --ref v<version> -f republish_from_testpypi=true`. Only `Republish the tested files (dispatch only)` runs, behind the `pypi` gate; it builds nothing, and only a tag cut after this job landed carries it.
-   It copies TestPyPI's files whatever the release run's jobs concluded, so use it only when that run's `Publish to TestPyPI` succeeded, or failed on index lag alone (a JSON check or the install check that gave up waiting).
+1. **Republish TestPyPI's files**: `gh workflow run publish.yml --repo pcalnon/juniper-data-client --ref v<version> -f republish_from_testpypi=true`. Only `Republish the tested files (dispatch only)` runs, behind the `pypi` gate; it builds nothing. It refuses unless the tag's newest release run exists and both its TestPyPI jobs, `Publish to TestPyPI` and `Verify the TestPyPI install`, concluded success in their latest attempt (ruling 1 of 2026-11-16). It takes the version from the tag after `v`, so a tag that is not `v` and the exact version (`v0.3.1-beta`, which shipped 0.3.1's files) cannot be republished, and the job fails without publishing.
 2. **If that fails, within 30 days of the release run**: **Re-run failed jobs** on the release run, which reuses the run's artifact.
 3. **Otherwise**: cut a new patch version.
 
-A broken package is neither case: when `Publish to TestPyPI` failed after its upload for a real reason (the install check refused the package, say for its `Requires-Python`), TestPyPI already holds those files, and neither rung 1 nor "Re-run failed jobs" can change them, so cut a new patch version.
+When rung 1 refuses, or a release run failed before PyPI:
+
+- **A TestPyPI job failed on index lag** (a JSON check gave up, or the install check stopped after its last try with `… is not installable from TestPyPI after 5 tries (index lag?)`): within 30 days, **Re-run failed jobs** on the release run. A re-run `Publish to TestPyPI` uploads the same bytes from the run's artifact, which the index accepts, and both checks run again.
+- **The install check failed for real** (the package does not install, or the wheel lacks the package, and a re-run fails the same way): cut a new patch version. Neither a re-run nor a same-version re-cut can fix it: the index refuses new bytes under a file name it already holds.
+- **A Release that was re-cut**: never delete a Release and publish it again to retry. The re-cut's run builds again, TestPyPI refuses its files, and that failed run is then the tag's newest, so rung 1 refuses the tag for good. Rung 2 still applies to the original release run, within 30 days of it; then rung 3.
+
+A failed `Verify PyPI serves exactly these files` comes after the upload, so the run's files are already on PyPI, and what it needs depends on why it failed:
+
+- **PyPI lists a file this run did not build, or one with another sha256**: another upload put it there. Compare PyPI's JSON for the version with TestPyPI's to find which upload did; only a new patch version ships tested files under a clean version.
+- **The check gave up waiting** (PyPI's JSON did not list the files in time): index lag, not a wrong file. **Re-run failed jobs** on that run: the job uploads the same bytes again, which the index accepts, and the check runs again. Re-running the job needs a fresh `pypi` approval.
+
+Each rung acts on the workflow file as of the tag: a tag cut before juniper-data-client#264 merged (2026-11-16), every release up to `v0.6.0` included, has no rung 1, and one cut before this change runs rung 1 without the check of the release run's TestPyPI jobs.
 Never "Re-run all jobs" on a publish run, nor `gh run rerun <id>` without `--failed`.
 
 ### Pre-Commit Hooks
@@ -1066,6 +1078,72 @@ bash util/run_coverage.bash   # source of truth (mirrors .github/workflows/ci.ym
 
 Gate: 80% aggregate (override with `COVERAGE_FAIL_UNDER=<n>`). The script runs the full suite by design so the percentage matches CI; for a narrower run use plain `pytest`.
 
+`python3 util/run_tests.py unit` runs the same gate with the commands `ci.yml` runs, the per-file gate included: see [Running Tests Locally](#running-tests-locally).
+
+---
+
+## Running Tests Locally
+
+`util/run_tests.py` runs any subset of this repo's tests with the commands CI runs. It reads them from the workflows on every run, so it cannot drift from CI. It installs nothing: install the `[test]` extra (`pip install -e ".[test]"`) into the environment you run it with. The extra carries `juniper-ci-tools>=0.10.0,<0.12.0`, which is both the runner's engine and the per-file gate; without it the script prints the `pip install` that adds it and exits `3`.
+
+```bash
+python3 util/run_tests.py                       # what a pull request gates on: unit-tests and integration-tests
+python3 util/run_tests.py unit                  # the unit tests, then the coverage floor and the per-file gate
+python3 util/run_tests.py client -- -x -vv      # tests/test_client.py alone (gates off); after -- goes to pytest
+python3 util/run_tests.py --changed             # the lanes and test files the branch touches (vs origin/main)
+python3 util/run_tests.py --failed              # the failures of the last run, again
+python3 util/run_tests.py --help                # every selector, option and exit code
+```
+
+**Lanes.** Each lane is a workflow job that runs pytest, named by its job id:
+
+| Selector | What it runs |
+|---|---|
+| `unit-tests` (`unit`) | `ci.yml`'s unit tests: pytest on `tests/` with coverage, then `coverage report --fail-under=${COVERAGE_FAIL_UNDER}` (80, from the workflow's `env:`) and `juniper-coverage-gap-map --enforce`. `tests` names it too |
+| `integration-tests` (`integration`) | `ci.yml`'s `-m integration` run. Exit 5 (no tests collected, which is today's state) passes, as the step's `rc=$?` rule makes it pass in CI |
+| `generator-parity` | optional: `tests/test_generator_parity.py` with `JUNIPER_DATA_CLIENT_REQUIRE_LIVE_REGISTRY=1`, which makes its skip a failure. Needs `juniper-data[api]` installed; no service runs, as the test imports juniper-data's registry |
+| `security` | optional: the `Security Scans` job's test step, `tests/test_gitleaks_pr_scan.py` with `GITLEAKS_PARITY_REQUIRED=1`. Needs the gitleaks binary on `PATH`, or named by `GITLEAKS_BIN`. The job's Bandit, pip-audit and Gitleaks scans are left out: they run no test, and pre-commit runs Bandit and Gitleaks locally |
+| `slow-or-integration-tests` (`slow-or-integration`) | optional: `scheduled-tests.yml`'s nightly `-m integration` run, which CI never runs on a pull request |
+| `all` (the default) | `unit-tests` and `integration-tests`: every lane a pull request gates on that the `[test]` extra can run |
+| `optional` | `generator-parity`, `security` and `slow-or-integration-tests`; each runs only when named |
+| `unittest` | every suite a workflow runs with `python3 -m unittest`: none today, as every test here is pytest's |
+
+A test file under `tests/` can be named by path, file name or stem (`tests/test_client.py`, `test_client.py`, `test_client`, `client`), by a glob (`'*gitleaks*'`), or narrowed to a class or test (`tests/test_client.py::TestHealthEndpoints`, or `tests.test_client.TestHealthEndpoints`). `unit-tests`' pytest then runs on it alone, with the coverage gates off.
+
+**How a lane is read.** A job's steps that run pytest, `coverage report` or a command given `--coverage-json` are its commands. `--list` names every other step as left out, and a left-out step that runs a test is refused instead, so no test is dropped unseen. The runner expands `${{ env.NAME }}`, `$NAME` and `${NAME}` from the workflow's, the job's and the step's `env:` blocks, runs each step with those variables set, and reads the rc-capture idiom (`set +e`, the command, `rc=$?`, `if [ "$rc" = "5" ]; then exit 0; fi`, `exit "$rc"`) as "exit 5 passes". A command it still cannot run without a shell is a usage error that names the step: teach the runner that shape in the same change.
+
+**How it runs.** Every selected job runs (CI stops at the first failure), each step in its own process group with stdin from /dev/null, `-j auto` jobs at a time. A job that fails alongside others is re-run alone, and passes as `RERUN-PASS` if it then passes. Each child gets `PYTHONPATH` set to this checkout, so a lane tests this checkout's code: the preflight refuses a lane whose package would import from somewhere else, and names any missing requirement with the `pip install` that adds it. `TMPDIR` is never the system temp directory, `DISPLAY` and `WAYLAND_DISPLAY` are removed, and the D-Bus session address points nowhere. The coverage data, every `--cov-report` file and the `--junitxml` report go to the run directory, never into the checkout, whose `reports/` is not gitignored.
+
+| Option | Effect |
+|---|---|
+| `-k EXPR` | only tests whose name matches (pytest `-k` / unittest `-k`; repeatable). Turns the coverage gates off |
+| `--changed`, `--base REF` | add what the branch touches, against the merge base with `--base` (default `origin/main`): each gating lane whose workflow, installed package, `pyproject.toml` or test directory a changed file is in, else the test files that name a changed file |
+| `--failed`, `--lf` | add the jobs that failed or timed out in the last recorded run of this checkout |
+| `-l`, `--list` | list what the selectors select, the steps left out and why a lane is optional, and exit |
+| `-j N`, `--jobs N` | jobs at once (`auto`: half the CPUs, at most 8). `-j 1` runs them in order |
+| `-x`, `--fail-fast` | start nothing new after the first failure |
+| `--timeout SECONDS` | per step (default 900; `0`: none); the step's process group is killed when it expires |
+| `--no-rerun` | do not re-run a failed job alone |
+| `--no-coverage` | run pytest without coverage and skip the coverage gates |
+| `--python PATH` | the interpreter for every command (default: the one running the script), for example `"$VIRTUAL_ENV/bin/python"` |
+| `-n`, `--dry-run` | print the environment, the preflight and every command; run and write nothing |
+| `--clean-env` | also remove `CLAUDE*`, `JUNIPER_*` and `WTC_*` variables from the children, as on a CI runner |
+| `--tmpdir DIR` | the children's `TMPDIR` (default: the inherited one, else the primary checkout's `tmp/`) |
+| `-s`, `--stream` | show each step's output live (the default when one job is selected) |
+| `-q`, `--quiet` | print only failures and the summary |
+| `--tail N` | lines of a failing step's output to print (default 30) |
+| `--color WHEN` | `auto`, `always` or `never` |
+| `--log-dir DIR` | where run directories go |
+| `--checkout DIR` | the checkout to test (default: the one holding the script) |
+
+Arguments after `--` go to the runner of the selected jobs (`-- -x -vv` for pytest).
+
+**Records.** Each run writes one log per step, `summary.json` (schema 1) and `summary.txt` under the primary checkout's `tmp/run-tests/<checkout name>/<UTC stamp>/`, with a `latest` link, and each lane's coverage data, coverage reports and JUnit XML beside its logs. Nothing is pruned.
+
+**Exit codes.** `0` passed; `1` a job failed or timed out; `2` a usage error, or a workflow the runner cannot read; `3` nothing failed, but a lane could not run (UNAVAILABLE); `5` `-k` matched no test; `130` interrupted.
+
+`util/run_tests.py` is a thin spec over the shared engine, `juniper_ci_tools.run_tests` (juniper-ci-tools 0.10, whose canonical home is juniper-ml's `juniper-ci-tools/` tree). The spec declares this repo's lane strategies, the `OPT_IN` table and the `--help` text as a `RepoSpec`; everything that runs is the engine's. `tests/test_run_tests.py` pins the spec against the real workflows and this section, through the engine's public API only, and the `unit-tests` job collects it with the rest of `tests/`. The engine's own suite is juniper-ml's `juniper-ci-tools/tests/test_run_tests.py`. The `[test]` extra and the two later `juniper-ci-tools` installs in jobs that install it (the per-file gate's, and `dependency-docs`') ask for the same range, the script's `ENGINE_REQUIREMENT`, so no later step replaces the engine a job's tests ran with. `util/run_coverage.bash` (`make coverage`) still reproduces the coverage floor on its own.
+
 ---
 
 ## Test Markers and Commands
@@ -1073,6 +1151,7 @@ Gate: 80% aggregate (override with `COVERAGE_FAIL_UNDER=<n>`). The script runs t
 ### Running Tests
 
 ```bash
+python3 util/run_tests.py           # CI's test lanes, as CI runs them: see Running Tests Locally
 pytest tests/ -v                    # All tests
 pytest tests/ -m unit -v            # Unit tests only
 pytest tests/ --cov=juniper_data_client --cov-report=term-missing --cov-fail-under=80
@@ -1087,6 +1166,7 @@ pytest tests/ --cov=juniper_data_client --cov-report=term-missing --cov-fail-und
 | `tests/test_contract.py` | `validate_npz_contract` raise sites |
 | `tests/test_retry_policy.py` | `RETRY_ALLOWED_METHODS` / `RETRYABLE_STATUS_CODES` |
 | `tests/test_gitleaks_pr_scan.py` | The `Security Scans` job's Gitleaks wiring and its pull-request scan step; see [Secret scan (Gitleaks)](#secret-scan-gitleaks) |
+| `tests/test_run_tests.py` | `util/run_tests.py`, the local test runner; see [Running Tests Locally](#running-tests-locally) |
 | `tests/conftest.py` | Shared fixtures |
 
 ### Quality Checks
@@ -1100,6 +1180,6 @@ isort --check-only juniper_data_client  # Import order
 
 ---
 
-**Last Updated:** November 16, 2026
-**Version:** 0.5.4
+**Last Updated:** November 28, 2026
+**Version:** 0.5.6
 **Maintainer:** Paul Calnon

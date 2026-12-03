@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`util/run_tests.py` runs any subset of the tests locally, with the commands CI runs.** The second of the per-repo
+  copies the Overtoad ruled on 2026-11-25: juniper-recurrence's runner (juniper-recurrence#240), itself juniper-ml's
+  (juniper-ml#2629), adapted to this repo's workflows. It reads `.github/workflows/` on every run, so its lanes
+  cannot drift from CI's, and it installs nothing.
+  - **A lane is a workflow job that runs pytest:** `unit-tests`, `integration-tests`, `generator-parity`, `security`
+    and `slow-or-integration-tests`. A lane runs its job's test steps as CI does: pytest with CI's options, the coverage
+    floor (`coverage report --fail-under=${COVERAGE_FAIL_UNDER}`, expanded from the workflow's `env:`), the per-file
+    gate, the integration steps' `rc=$?` rule (exit 5 passes), and each step's own `env:` block. Bandit, pip-audit,
+    the Gitleaks scan and the import probe run no test, so they are left out, and `--list` names them.
+  - **`all`, the default, is `unit-tests` and `integration-tests`.** `generator-parity` (needs `juniper-data[api]`)
+    and `security` (needs the gitleaks binary) re-run one test file with the variable that turns its skip into a
+    failure, and `slow-or-integration-tests` runs only nightly in CI: each runs when named, or with `optional`.
+  - Coverage data, the `--cov-report` files and the JUnit XML go to the run directory under the primary checkout's
+    `tmp/run-tests/`, never into the checkout, whose `reports/` is not gitignored.
+  - `tests/test_run_tests.py` (62 tests, collected by `unit-tests`) pins the runner against the real workflows and
+    against a fake checkout whose `pytest`, `coverage` and gate are stubs. `docs/REFERENCE.md` § Running Tests
+    Locally documents it, and `AGENTS.md` points at it.
+  - Measured locally under Python 3.14.7:
+    - `all` passed in 1m07s. `unit-tests` had 677 passed and 18 skipped, with both coverage gates (99.68% total);
+      `integration-tests` had 695 deselected, so exit 5 passed.
+    - `generator-parity` had 38 passed.
+    - `security` had 25 passed, with `GITLEAKS_BIN` naming a gitleaks binary.
 - **CI runs the unit and integration tests on Python 3.15 as well, as informational legs that block nothing.** Phase 1
   of the ecosystem's Python 3.15 migration (the Overtoad's request of 2026-11-14): 3.15 results are reported, and no
   merge, commit or deployment waits on them.
@@ -29,6 +51,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `docs/REFERENCE.md` describes the legs.
 
 ### Changed
+- **The run_tests engine pin admits juniper-ci-tools 0.11.x: `juniper-ci-tools>=0.10.0,<0.12.0`** (was `<0.11.0`), in
+  the `[test]` extra, `util/run_tests.py`'s `ENGINE_REQUIREMENT`, `ci.yml`'s two later installs and
+  `docs/REFERENCE.md`. Pin policy B, which the Overtoad ruled on 2026-11-30 (§ 9.4 of juniper-ml's
+  `notes/JUNIPER_2026-11-29_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-0-11-0-DESIGN.md`): a repo already on the shared engine
+  widens its ceiling before engine 0.11.0's Release, so one environment can hold the 0.11.x engine that juniper-canopy
+  and juniper-deploy will adopt without this repo's runner suite failing its installed-engine range check. The floor
+  stays at 0.10.0; it rises only in the pull request whose spec first uses a 0.11.0 field.
+- **`util/run_tests.py` is a thin spec over `juniper_ci_tools.run_tests`, the shared engine in juniper-ci-tools 0.10.**
+  Step 4 of juniper-ml's `notes/JUNIPER_2026-11-26_JUNIPER-ECOSYSTEM_RUN-TESTS-ENGINE-EXTRACTION-PROPOSAL.md` (option A,
+  which the Overtoad ruled on 2026-11-26). The 2,533-line copy becomes a 140-line `RepoSpec`: every workflow job that
+  runs pytest is a lane named by its job id (`unit` for `unit-tests`), with the `OPT_IN` table and the `--help` text
+  unchanged. Everything that runs is the engine's.
+  - The `[test]` extra gains `juniper-ci-tools>=0.10.0,<0.11.0`, the script's `ENGINE_REQUIREMENT`: every job that
+    collects `tests/` installs `.[test]`, and `tests/test_run_tests.py` loads the runner. The per-file gate and
+    `dependency-docs` in `ci.yml` install the same range after `.[test]`, so neither puts 0.9.x back. Without the
+    engine the script prints the `pip install` that adds it and exits 3.
+  - What changed, measured against `main`'s copy with juniper-ml's
+    `util/ad-hoc/2026-11-26_run_tests_engine_equivalence.py` over 27 cases: every `--dry-run` is identical, and 24 of
+    the 27 cases are identical. `--help` describes `--changed` as the engine does, and two messages are reworded.
+    The `[test]` extra's new requirement adds one to the preflight's counts. `--list --changed` on this branch
+    selects the same jobs as the copy did.
+  - `tests/test_run_tests.py` (18 tests, was 62) pins the spec against the real workflows and `docs/REFERENCE.md`
+    through the engine's public API only, and checks that every install asks for one range. Its fake-checkout and
+    parsing tests moved with the engine to juniper-ml's `juniper-ci-tools/tests/test_run_tests.py`.
+  - Measured locally under Python 3.14.4: `all` passed in 1m00s. `unit-tests` had 682 passed and 19 skipped, with both
+    coverage gates; `integration-tests` had 701 deselected, so exit 5 passed.
 - **`agents-md-touch-up.yml` pins `actions/checkout` to a commit SHA (Overtoad ruling 2026-11-03).** It checked out with
   the `v7.0.1` tag, the only tag-only `actions/checkout` in `.github/workflows/`. It now uses
   `3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1`, the commit that tag resolves to and the pin every other
@@ -51,6 +99,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AGENTS.md`'s Coverage notes moved verbatim to `docs/REFERENCE.md`.
 
 ### Fixed
+
+- **`docs/DEVELOPER_CHEATSHEET.md`'s "Data Contract" cross-reference reaches a heading again** (the Overtoad's ruling 51
+  of 2026-11-30, "Links, then the checker (Recommended)", in juniper-ml's Cursor flood-4 arc, whose record is
+  `notes/JUNIPER_2026-11-06_JUNIPER-ECOSYSTEM_CURSOR-FLOOD-4-DISPOSITION.md` §8). It linked `../CLAUDE.md#data-contract`;
+  `CLAUDE.md` is this repository's `AGENTS.md`, which has no such heading, and `juniper-check-doc-links` passed it,
+  because it checks a link into another file for the file's existence only. It now links `REFERENCE.md#data-contract`,
+  the NPZ contract section of `docs/REFERENCE.md`. A census of the Juniper repositories' cross-file anchors found it on
+  2026-11-29. Docs only; `docs/DEVELOPER_CHEATSHEET.md` 1.0.4.
 
 - **The nightly `scheduled-tests.yml` lane runs again under pytest 9.2.0: it selects `-m integration`.** The workflow
   came from juniper-ml's `notes/templates/ci/scheduled-tests.yml` and kept the template's default selector,
@@ -101,6 +157,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   payload.
   Found by the flood-3 evaluation (juniper-ml
   `notes/JUNIPER_2026-10-08_JUNIPER-ECOSYSTEM_CURSOR-FLOOD-3-DISPOSITION.md` §4).
+- **The lockfile regen's own failure message could never print: a GraphQL error ended the step at the
+  `gh` line** (`lockfile-update.yml`, banner 0.1.1). `gh api graphql` exits 1, not 0, on a response
+  that carries GraphQL `errors` (it writes the body to stdout and `gh: <message>` to stderr; cli/cli
+  `pkg/cmd/api/api.go`, `processResponse`), and on an HTTP failure. Called bare under
+  `set -euo pipefail`, that exit ended the commit step before its `.errors` check, so
+  `createCommitOnBranch failed — lockfile NOT committed:` was unreachable and the log would show only
+  gh's line. The step now captures gh's exit status and stderr, prints gh's message with the
+  `CROSS_REPO_DISPATCH_TOKEN` value masked, and fails with its own diagnostic: the GraphQL `errors`,
+  gh's exit status and what to do, or, when the response carries no `errors`, `gh api graphql failed`
+  and the branch to check, because that log cannot show whether the commit landed. A successful run
+  prints what it printed before. **Latent**: this repo tracks no `requirements.lock`, so the step has
+  never reached gh. `tests/test_lockfile_signed_commit.py`'s stub gh now fails as the real CLI does
+  (the body on stdout, then its message on stderr, then the exit status), and eight new cases pin both
+  diagnostics, the mask and gh's exit status; all eight fail against the old step, where the nine
+  existing cases pass. A port of juniper-canopy#814, under the Overtoad's ruling 26 (2026-11-12) of
+  the Cursor flood-4 evaluation.
 - **Three workflow headers described behaviour their workflows do not have.** `pr-budget-alarm.yml`
   said a `jq` failure is downgraded to a warning and a green run, as a `gh` failure is. The count
   step runs under `set -euo pipefail`, so a `jq` failure fails the step, which
@@ -206,6 +278,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     what this workflow kept, each job's exact step list, no `continue-on-error`, the install check's script and the
     uploads' inputs exactly, every template block and the republish job byte-identical to juniper-cascor's, and
     rehearsals that run each template step's own Python against a stand-in index and GitHub API on 127.0.0.1.
+- **The republish job copies nothing a release run did not pass, and the install check can mint no credential**
+  (rulings 1 and 2 of 2026-11-16, on the one-artifact publish above). This ports juniper-cascor's sweep of the
+  template (juniper-cascor#777) to `publish.yml`, template verbatim.
+  - **The install check has a job of its own** (ruling 2). `Verify the TestPyPI install` needs `Publish to TestPyPI`,
+    and `Publish to PyPI` needs both. It installs the package TestPyPI serves, so it holds `contents: read` alone: no
+    environment and no `id-token`. Until now it ran in the TestPyPI job, so pip installed the package TestPyPI serves
+    in a job that held `id-token: write` (the check read its metadata alone, so none of its code ran). Its steps
+    moved with it: `setup-python` 3.12, a sparse checkout of `pyproject.toml` that keeps no credential
+    (`persist-credentials: false`) in place of the full checkout, and the same `--no-deps` install from TestPyPI
+    alone, now run from `$RUNNER_TEMP`, with the version read from `${GITHUB_WORKSPACE}/pyproject.toml`. The
+    TestPyPI job drops its checkout and `setup-python` and holds `id-token: write` alone, so the job that can mint
+    runs only the template steps and the upload. The new job's name holds "TestPyPI", so juniper-ml's release-train
+    ceremony reads its failure as `HALT_TESTPYPI`.
+  - **The install check makes 5 tries, 10 s apart, then names the lag.** After its 30 s wait it had one try. After
+    the fifth failed install it fails with "… is not installable from TestPyPI after 5 tries (index lag?): Re-run
+    failed jobs; a real failure repeats". Its post-install check also requires the wheel to hold the
+    `juniper_data_client` package (`importlib.util.find_spec`, which finds it without running it), so a wheel that
+    lacks the package no longer passes on its metadata alone; it fails through `SystemExit`, which
+    `PYTHONOPTIMIZE` keeps. The line it prints before that check is juniper-cascor's neutral one,
+    `TestPyPI install <version> package at <origin>`, in place of `TestPyPI OK: v<version>`, so a refusal's log
+    says no "OK".
+  - **The republish job refuses unless the tag's release run passed its TestPyPI jobs** (ruling 1).
+    `Find the release run's artifact` takes the tag's newest release run, whether or not its artifact has expired,
+    and refuses unless each of its jobs whose name holds "TestPyPI" concluded success in its latest attempt
+    (`GET actions/runs/{id}/jobs?filter=all`, each job's record with the highest attempt). It refuses as well when
+    the tag has no release run. Rung 1 of the recovery ladder could otherwise copy files whose install check had
+    failed, or never ran.
+  - **`PUBLISH_TAG_PREFIX: v`**, the template's third parameter. The republish job takes the version from the tag
+    only after it, so `publish.yml` refuses a `juniper-data-client-v<version>` tag before any request. The build
+    guard repeats it, since a job-level `if:` cannot read `env`, and its comment notes that a future `rc*` or `hf*`
+    tag convention must widen it.
+  - **Comments**, the template's: the republish job's no longer says the ceremony never reads a dispatch run (since
+    juniper-ml#2592 its monitor reads them and classifies a republish run by the run's own status), and the PyPI
+    job's says TestPyPI's record witnesses the files the run built, whose wheel the install check installed.
+  - **Docs**: `docs/REFERENCE.md` § Publishing and Recovery (0.5.5) describes the install job and its bounds, and
+    when rung 1 refuses: a TestPyPI job that failed on index lag is re-run ("Re-run failed jobs" uploads the same
+    bytes, which the index accepts), a failed install check needs a new patch version, a re-cut Release leaves the
+    tag with no run rung 1 accepts, a failed `Verify PyPI serves exactly these files` comes after the upload (a
+    mismatch needs a new patch version; a check that gave up waiting is index lag, which "Re-run failed jobs"
+    repeats), and each rung acts on the workflow file as of the tag.
+  - **Pins**, in `tests/test_publish_one_artifact.py` (118 cases, 69 before): the new job's name, `needs`,
+    permissions, steps and lack of an environment; the PyPI job needing both TestPyPI jobs; each job's keys, runner
+    and exact steps, as (name, action); no `continue-on-error` and no `if:` beyond the listed ones; no `PIP_*`
+    variable in any `env`; each build step's command; the install step's exact script and commands, run from
+    `$RUNNER_TEMP`; no `skip_existing` and no `attestations: false`; retention of exactly 90 days; the workflow's
+    name ending in "to PyPI", which juniper-ml's monitor requires; the tag prefix with its guard; and each action
+    pinned to one ref. The template blocks' and the republish job's digests are now taken with each `uses:` line
+    reduced to its action's name, so a Dependabot bump of an action's pin needs no re-port; juniper-ml's
+    cross-repository check of the ports still compares each `uses:` with the template's exact SHA. The rehearsals
+    run the new find step against the stand-in GitHub API (no release run, a failed upload, a failed or unfinished
+    install check, a failed build, a job a re-run carried over, a failure a re-run repaired, a "Re-run all jobs"
+    whose second attempt failed, each listing order, a listing over two pages, an older run that passed behind a
+    newer one that failed, and both tag prefixes), the fetch step against a release run and a TestPyPI that name
+    different files, the install step's own shell against stand-in `pip`, `python` and `sleep`, and its
+    post-install check against a stand-in installed wheel, with and without the package. A new module,
+    `tests/test_publish_docs_bounds.py`, reads the install check's tries, waits and lag error from the workflow and
+    requires `docs/REFERENCE.md` to state them, whitespace aside. Each of 38 edits to a copy of the
+    workflow or its doc, one at a time, fails the tests, and a Dependabot-style bump of every pin of one action
+    passes them.
 
 ## [0.6.0] - 2026-10-10
 
