@@ -539,7 +539,7 @@ juniper-data-client/
 │   ├── workflows/ci.yml           # CI pipeline (multi-version tests, security, quality gate)
 │   ├── workflows/publish.yml      # PyPI publishing (trusted publishing + attestations)
 │   ├── workflows/security-scan.yml# Weekly security scanning (Bandit + pip-audit)
-│   ├── CODEOWNERS                 # Code ownership routing
+│   ├── CODEOWNERS                 # Code Overtoadship routing
 │   └── dependabot.yml             # Automated dependency updates
 ├── AGENTS.md                      # This file
 ├── CLAUDE.md -> AGENTS.md         # Symlink for Claude Code
