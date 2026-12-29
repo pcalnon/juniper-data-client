@@ -672,7 +672,7 @@ Relocated verbatim from `AGENTS.md` (P3 of the shared-session-memory plan) so it
 | `ci.yml` | Push/PR to main | Pre-commit, tests (Python 3.12/3.13/3.14 matrix, plus informational Python 3.15 unit and integration legs that no ruleset requires and whose failure blocks nothing), coverage (80% min), doc link validation, security scanning (Gitleaks, Bandit, pip-audit), build verification, quality gate. The Gitleaks steps are in [Secret scan (Gitleaks)](#secret-scan-gitleaks) |
 | `publish.yml` | GitHub Release (`v*` tags); `workflow_dispatch` from a release tag, republish only | Builds once; TestPyPI, then PyPI, upload that one artifact, each checked by sha256 against TestPyPI's JSON; install verification from TestPyPI, in a job of its own that cannot mint a credential; trusted publishing (OIDC); build attestations. The dispatch republishes TestPyPI's files once the release run passed its TestPyPI jobs. See [Publishing and Recovery](#publishing-and-recovery) |
 | `security-scan.yml` | Weekly schedule | Bandit code scanning + pip-audit dependency vulnerability check. It does not run Gitleaks |
-| `sequence-safety.yml` | PR to `main` / `develop` | **Required** check `Sequence Safety` on the default branch (ruleset `data-client-rules`). Symbol-loss screen (`juniper_data_client/**/*.py`, `tests/**/*.py`) plus docs deletion-magnitude, from `juniper-ci-tools>=0.9.0,<0.10.0`. Absent from the Quality Gate `needs:`. See [Sequence Safety](#sequence-safety-required-check) |
+| `sequence-safety.yml` | PR to `main` / `develop` | **Required** check `Sequence Safety` on the default branch (ruleset `data-client-rules`). Symbol-loss screen (`juniper_data_client/**/*.py`, `tests/**/*.py`) plus docs deletion-magnitude, from `juniper-ci-tools>=0.11.1,<0.12.0`. Absent from the Quality Gate `needs:`. See [Sequence Safety](#sequence-safety-required-check) |
 | `main-verify.yml` | Push to `main`, and `workflow_dispatch` | Post-merge run of the same two screens over the catch-up base .. tip. A finding fails `Assert screens clean` and files one issue titled `main-verify: post-merge verification failing` per red streak. Per-SHA group, `cancel-in-progress: false`. See [Post-merge main verification](#post-merge-main-verification) |
 | `ci.yml` job `memory-budget` | Pull request | **Required** check `Memory Budget` on the default branch (ruleset `data-client-rules`). Character ceiling for `AGENTS.md` in `conf/memory_budget.json`. Absent from the Quality Gate `needs:`. See [Memory Budget](#memory-budget-required-check) |
 | `pr-budget-alarm.yml` | Daily 14:00 UTC, `workflow_dispatch` | Report-only open-PR count. Defaults `PR_BUDGET_WARN` 15 / `PR_BUDGET_ALARM` 30, on the total or the `cursor/` prefix. A breach stays green. See [Open-PR budget alarm](#open-pr-budget-alarm) |
@@ -771,7 +771,7 @@ gh api repos/pcalnon/juniper-data-client/rulesets/13316681 \
 
 **Quality Gate and the ruleset are different levers.** `sequence-safety.yml` is its own workflow, so its job is not in `ci.yml`'s Quality Gate `needs:` (a `needs:` entry can only name a job in the same workflow). Being required is a ruleset property. #198 corrected the workflow header, which still called the check advisory after the ruleset promotion; the workflow table above carried the same stale sentence afterwards.
 
-**Screens.** Both commands come from `juniper-ci-tools>=0.9.0,<0.10.0` and compare the pull request's base SHA to `HEAD`. Exit `0` is clean, exit `1` is an unwaived finding, exit `2` is an invocation error. `--advisory` masks exit `1` and still fails on exit `2`. JSON reports upload as artifact `sequence-safety-report` (kept 30 days).
+**Screens.** Both commands come from `juniper-ci-tools>=0.11.1,<0.12.0` and compare the pull request's base SHA to `HEAD`. Exit `0` is clean, exit `1` is an unwaived finding, exit `2` is an invocation error. `--advisory` masks exit `1`, except while a lost test remains, and still fails on exit `2`. JSON reports upload as artifact `sequence-safety-report` (kept 30 days).
 
 | Screen | Invocation | What fails the check |
 |--------|------------|----------------------|
@@ -789,7 +789,7 @@ Allow-Docs-Rewrite: docs/REFERENCE.md
 
 - A symbol token matches the qualified key (`method:Class.name`, `func:name`, `class:Name`, `const:NAME`, `import:name`) or the same name with the kind prefix removed. `Allow-Symbol-Loss: *` waives nothing and is reported.
 - A docs token is a repo path. `Allow-Docs-Rewrite: *` waives every docs path in the diff.
-- The Overtoad labels `allow-symbol-loss` and `docs-rewrite` pass `--advisory` for that one screen: findings still print and the exit becomes `0`. `gh pr view` reads labels live, so apply the label and re-run the job. The label does not clear the post-merge net.
+- The Overtoad labels `allow-symbol-loss` and `docs-rewrite` pass `--advisory` for that one screen: findings still print and the exit becomes `0`, except while a lost test remains: only an `Allow-Test-Loss` trailer waives one. `gh pr view` reads labels live, so apply the label and re-run the job. The label does not clear the post-merge net.
 
 Concurrency group `sequence-safety-${{ github.ref }}` cancels the in-progress run. The ruleset waits on the latest push.
 
